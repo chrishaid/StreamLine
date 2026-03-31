@@ -273,11 +273,19 @@ Please update the BPMN diagram based on this feedback.`;
         bpmnXml: xmlContext || undefined,
       })) {
         if (chunk.type === 'content') {
-          fullContent = chunk.fullContent || '';
+          // Accumulate from content deltas instead of relying on backend fullContent
+          if (chunk.content) {
+            fullContent += chunk.content;
+          }
           setStreamingContent(fullContent);
           if (chunk.sessionId) finalSessionId = chunk.sessionId;
         } else if (chunk.type === 'done') {
           if (chunk.sessionId) finalSessionId = chunk.sessionId;
+          // Use backend fullContent as fallback if local accumulation is shorter
+          if (chunk.fullContent && chunk.fullContent.length > fullContent.length) {
+            console.warn('[ChatPanel] Local accumulation shorter than backend fullContent, using backend version');
+            fullContent = chunk.fullContent;
+          }
         } else if (chunk.type === 'error') {
           throw new Error(chunk.error);
         }
@@ -300,6 +308,13 @@ Please update the BPMN diagram based on this feedback.`;
       // Check if the response contains BPMN XML
       console.log('[ChatPanel] Response received, checking for BPMN XML...');
       console.log('[ChatPanel] Content length:', fullContent.length);
+
+      // Heuristic: did Claude's response likely include BPMN XML?
+      const looksLikeBpmnResponse = fullContent.includes('<bpmn:') ||
+        fullContent.includes('```xml') ||
+        fullContent.includes('<bpmn2:') ||
+        fullContent.includes('<definitions');
+
       const bpmnXml = extractBpmnXmlFromText(fullContent);
       console.log('[ChatPanel] Extracted XML:', bpmnXml ? `${bpmnXml.length} chars` : 'null');
 
@@ -315,7 +330,15 @@ Please update the BPMN diagram based on this feedback.`;
             description: 'Claude suggested diagram changes',
           });
           console.log('[ChatPanel] Preview mode activated');
+        } else {
+          // XML was found but is invalid
+          setError('The generated BPMN XML could not be validated. Try asking Claude to regenerate the diagram.');
+          console.warn('[ChatPanel] Extracted XML failed validation');
         }
+      } else if (looksLikeBpmnResponse) {
+        // Response appeared to contain BPMN but extraction failed
+        setError('A diagram was detected in the response but could not be extracted. Please try again.');
+        console.warn('[ChatPanel] Response contained BPMN markers but extraction failed');
       }
     } catch (err: any) {
       console.error('Failed to send message:', err);

@@ -120,30 +120,57 @@ export const chatApi = {
     const decoder = new TextDecoder();
     let fullContent = '';
     let sessionId = request.sessionId || '';
+    let buffer = '';
 
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
 
-      const text = decoder.decode(value, { stream: true });
-      const lines = text.split('\n');
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || ''; // Keep incomplete last line in buffer
 
       for (const line of lines) {
-        if (line.startsWith('data: ')) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('data: ')) {
           try {
-            const data = JSON.parse(line.slice(6));
+            const data = JSON.parse(trimmed.slice(6));
             if (data.type === 'content') {
-              fullContent = data.fullContent;
-              sessionId = data.sessionId;
+              if (data.content) {
+                fullContent += data.content;
+              }
+              if (data.sessionId) sessionId = data.sessionId;
             } else if (data.type === 'done') {
-              sessionId = data.sessionId;
+              if (data.sessionId) sessionId = data.sessionId;
+              // Use backend fullContent as fallback if local accumulation is shorter
+              if (data.fullContent && data.fullContent.length > fullContent.length) {
+                fullContent = data.fullContent;
+              }
             } else if (data.type === 'error') {
               throw new Error(data.error);
             }
           } catch (e) {
+            if (e instanceof Error && e.message && !e.message.includes('JSON')) throw e;
             // Skip non-JSON lines (like 'event: connected')
           }
         }
+      }
+    }
+
+    // Process any remaining buffer after stream ends
+    if (buffer.trim().startsWith('data: ')) {
+      try {
+        const data = JSON.parse(buffer.trim().slice(6));
+        if (data.type === 'content' && data.content) {
+          fullContent += data.content;
+        } else if (data.type === 'done') {
+          if (data.sessionId) sessionId = data.sessionId;
+          if (data.fullContent && data.fullContent.length > fullContent.length) {
+            fullContent = data.fullContent;
+          }
+        }
+      } catch (e) {
+        console.warn('[SSE] Failed to parse final buffer:', buffer.slice(0, 100));
       }
     }
 
@@ -189,23 +216,36 @@ export const chatApi = {
     }
 
     const decoder = new TextDecoder();
+    let buffer = '';
 
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
 
-      const text = decoder.decode(value, { stream: true });
-      const lines = text.split('\n');
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || ''; // Keep incomplete last line in buffer
 
       for (const line of lines) {
-        if (line.startsWith('data: ')) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('data: ')) {
           try {
-            const data = JSON.parse(line.slice(6));
+            const data = JSON.parse(trimmed.slice(6));
             yield data;
           } catch (e) {
-            // Skip non-JSON lines
+            console.warn('[SSE] Failed to parse SSE data line:', trimmed.slice(0, 100));
           }
         }
+      }
+    }
+
+    // Process any remaining buffer after stream ends
+    if (buffer.trim().startsWith('data: ')) {
+      try {
+        const data = JSON.parse(buffer.trim().slice(6));
+        yield data;
+      } catch (e) {
+        console.warn('[SSE] Failed to parse final buffer:', buffer.slice(0, 100));
       }
     }
   },
