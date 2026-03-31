@@ -209,7 +209,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             const data = JSON.stringify({
               type: 'content',
               content: event.delta.text,
-              fullContent,
               sessionId,
             });
             res.write(`data: ${data}\n\n`);
@@ -237,6 +236,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             sessionId,
             messageId: crypto.randomUUID(),
             processId: processId || null,
+            fullContent,
           });
           res.write(`data: ${doneData}\n\n`);
         }
